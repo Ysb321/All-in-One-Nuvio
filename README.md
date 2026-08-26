@@ -49,6 +49,7 @@ A collection of high-quality local scrapers for the Nuvio streaming application.
 | [![videasy.png](https://i.postimg.cc/MpML0kPV/videasy.png)](https://postimg.cc/VJw41hck) VidEasy | 🏴󠁧󠁢󠁥󠁮󠁧󠁿 | Film & Serial | 1080p / 720p | ✅ | ✅ |
 | 🎥 VidSrc | 🏴󠁧󠁢󠁥󠁮󠁧󠁿 | Film & Serial | 1080p / 720p | ✅ | ✅ |
 | 🎬 VidLink | 🏴󠁧󠁢󠁥󠁮󠁧󠁿 | Film & Serial | 1080p / 720p | ✅ | ✅ |
+| 🎬 YoMovies | 🇮🇳 🏴󠁧󠁢󠁥󠁮󠁧󠁿 | Film & Serial | 1080p / 720p | ✅ | ✅ |
 
 
 ## Features

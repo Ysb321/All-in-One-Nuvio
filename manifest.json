@@ -859,6 +859,20 @@
       "formats": ["mp4", "m3u8"],
       "logo": "https://i.postimg.cc/2yLnTzPP/kisskh.jpg",
       "contentLanguage": ["ko", "ch", "ja", "th"]
+    },
+    {
+      "id": "yomovies",
+      "name": "🎬 YoMovies",
+      "description": "YoMovies - Bollywood, Hollywood dubbed movies and Indian/English web series, resolved to direct HLS/MP4 for the built-in player",
+      "version": "1.0.0",
+      "author": "Nuvio Team",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/yomovies.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": ["m3u8", "mp4", "mkv"],
+      "logo": "https://yomovies.energy/wp-content/themes/PsyPlay/images/logo.png",
+      "contentLanguage": ["hi", "en", "ta", "te", "ml", "kn"]
     }
   ]
 }
