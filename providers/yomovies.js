@@ -41,7 +41,13 @@ var BASE_URLS = [
 ];
 
 var TMDB_BASE = 'https://api.themoviedb.org/3';
-var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
+/* Rotated on auth failure only – a 404 is a real answer, not a key problem. */
+var TMDB_API_KEYS = [
+  '439c478a771f35c05022f9feabcca01c',
+  '1865f43a0549ca50d341dd9ab8b29f49',
+  'f3d757824f08ea2cff45eb8f47ca3a1e',
+  'd131017ccc6e5462a81c9304d21476de'
+];
 
 var USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -406,13 +412,24 @@ function baseHeaders(referer) {
  *  - follows redirects
  *  - falls back to globalThis.Cloudflare.bypass() when the app exposes one and
  *    the origin answers 403/503 (same hook the other scrapers in this repo use)
- *  - resolves `null` instead of rejecting, so allSettled() stays cheap
+ *  - resolves `null` instead of rejecting, so callers never need try/catch
  */
 function httpGet(url, options) {
   var opts = options || {};
   var init = {
     headers: Object.assign({}, baseHeaders(opts.referer), opts.headers || {}),
-    redirect: 'follow'
+    redirect: 'follow',
+    /*
+     * Nuvio patches fetch. These two options are load-bearing:
+     *   cfKiller      - solves the Cloudflare JS challenge before returning.
+     *                   yomovies.energy sits behind Cloudflare and answers a
+     *                   plain client with 403 "Just a moment...", so without
+     *                   it every mirror looks dead and nothing is found.
+     *   skipSizeCheck - stops the runtime discarding large HTML bodies.
+     * Both mirror providers/1shows.js; a stock fetch just ignores them.
+     */
+    cfKiller: true,
+    skipSizeCheck: true
   };
   if (opts.method) init.method = opts.method;
   if (opts.body != null) init.body = opts.body;
@@ -427,6 +444,9 @@ function httpGet(url, options) {
             headers: Object.assign({}, init.headers, extra || {})
           }));
         });
+      }
+      if (res.status === 403 || res.status === 503) {
+        warn('blocked (HTTP ' + res.status + ') and no Cloudflare bypass is exposed: ' + url);
       }
       return res;
     }),
@@ -461,14 +481,27 @@ function httpGetAnyBase(path, options) {
 }
 
 function tmdb(path, params) {
-  var qs = Object.keys(params || {}).map(function (k) {
+  var base = Object.keys(params || {}).map(function (k) {
     return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
   });
-  qs.push('api_key=' + TMDB_API_KEY);
-  return httpGet(TMDB_BASE + path + '?' + qs.join('&'), { timeout: 12000 }).then(function (res) {
-    if (!res || !res.ok) return null;
-    try { return JSON.parse(res.text); } catch (e) { return null; }
-  });
+
+  function attempt(keyIndex) {
+    if (keyIndex >= TMDB_API_KEYS.length) return Promise.resolve(null);
+    var qs = base.concat(['api_key=' + TMDB_API_KEYS[keyIndex]]);
+    return httpGet(TMDB_BASE + path + '?' + qs.join('&'), { timeout: 12000 }).then(function (res) {
+      /* No response at all, or an auth/rate-limit rejection: try the next key. */
+      if (!res) return attempt(keyIndex + 1);
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        warn('TMDB key ' + (keyIndex + 1) + ' rejected (HTTP ' + res.status + '), rotating');
+        return attempt(keyIndex + 1);
+      }
+      /* A 404 is a genuine "not found" – do not burn the other keys on it. */
+      if (!res.ok) return null;
+      try { return JSON.parse(res.text); } catch (e) { return null; }
+    });
+  }
+
+  return attempt(0);
 }
 
 /* ------------------------------------------------------------- TMDB metadata */
@@ -603,9 +636,20 @@ function parseCandidates(html, baseUrl) {
 function searchSite(query) {
   return httpGetAnyBase('/?s=' + encodeURIComponent(query), { timeout: REQUEST_TIMEOUT })
     .then(function (hit) {
-      if (!hit) return [];
+      if (!hit) {
+        warn('search "' + query + '": every mirror failed ' +
+             '(Cloudflare block or unreachable) - see the HTTP codes above');
+        return [];
+      }
       var found = parseCandidates(hit.response.text, hit.response.url);
-      log('search "' + query + '" -> ' + found.length + ' candidate(s) on ' + hit.base);
+      if (!found.length) {
+        warn('search "' + query + '" on ' + hit.base + ' returned a page with no ' +
+             '"-Watch-online-full-movie/" links (HTTP ' + hit.response.status + ', ' +
+             hit.response.text.length + ' bytes) - the layout may have changed or ' +
+             'Cloudflare served a challenge page');
+      } else {
+        log('search "' + query + '" -> ' + found.length + ' candidate(s) on ' + hit.base);
+      }
       return found;
     });
 }

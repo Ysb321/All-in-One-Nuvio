@@ -162,7 +162,7 @@ const calls = [];
 function makeFetch() {
   return function fetch(url, init) {
     const method = (init && init.method) || 'GET';
-    calls.push({ url, method, headers: (init && init.headers) || {}, body: (init && init.body) || null });
+    calls.push({ url, method, headers: (init && init.headers) || {}, body: (init && init.body) || null, init: init || {} });
 
     let body = null;
     let status = 200;
@@ -331,6 +331,99 @@ console.log('\nYoMovies provider tests\n');
     globalThis.fetch = function () { return Promise.reject(new Error('network down')); };
     return getStreams('27205', 'movie')
       .then((s) => assert.deepStrictEqual(s, []))
+      .finally(() => { globalThis.fetch = realFetch; });
+  });
+
+  /* --------------------------------------------- Cloudflare / key handling ---- */
+
+  await test('every request asks Nuvio to kill Cloudflare and skip the size cap', () => {
+    calls.length = 0;
+    return getStreams('27205', 'movie').then(() => {
+      assert.ok(calls.length > 0, 'no requests were made');
+      for (const c of calls) {
+        assert.strictEqual(c.init.cfKiller, true, 'cfKiller missing on ' + c.url);
+        assert.strictEqual(c.init.skipSizeCheck, true, 'skipSizeCheck missing on ' + c.url);
+      }
+    });
+  });
+
+  await test('a Cloudflare 403 is retried through globalThis.Cloudflare.bypass', () => {
+    const realFetch = globalThis.fetch;
+    const seen = [];
+    let challenged = false;
+    globalThis.Cloudflare = {
+      bypass: (url) => Promise.resolve({ Cookie: 'cf_clearance=abc123', 'User-Agent': 'CF-UA' })
+    };
+    globalThis.fetch = function (url, init) {
+      seen.push({ url, headers: init.headers });
+      if (url.startsWith('https://yomovies.energy/?s=') && !(init.headers || {}).Cookie) {
+        challenged = true;
+        return Promise.resolve({ ok: false, status: 403, url, headers: { get: () => null }, text: () => Promise.resolve(page('<p>Just a moment...</p>')) });
+      }
+      return realFetch(url, init);
+    };
+    return getStreams('27205', 'movie')
+      .then((streams) => {
+        assert.ok(challenged, 'the fixture never issued a 403');
+        const retried = seen.find((c) => c.url.startsWith('https://yomovies.energy/?s=') && c.headers.Cookie);
+        assert.ok(retried, 'search was never retried with bypass headers');
+        assert.strictEqual(retried.headers.Cookie, 'cf_clearance=abc123');
+        assert.strictEqual(retried.headers['User-Agent'], 'CF-UA', 'bypass UA should override the default');
+        assert.ok(streams.length > 0, 'expected streams after the bypass succeeded, got ' + streams.length);
+      })
+      .finally(() => { globalThis.fetch = realFetch; delete globalThis.Cloudflare; });
+  });
+
+  await test('all mirrors blocked with no bypass available -> [] and no throw', () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = function (url, init) {
+      if (url.indexOf('yomovies') !== -1 || url.indexOf('prmovies') !== -1) {
+        return Promise.resolve({ ok: false, status: 403, url, headers: { get: () => null }, text: () => Promise.resolve(page('<p>Just a moment...</p>')) });
+      }
+      return realFetch(url, init);
+    };
+    return getStreams('27205', 'movie')
+      .then((s) => assert.deepStrictEqual(s, []))
+      .finally(() => { globalThis.fetch = realFetch; });
+  });
+
+  await test('a rejected TMDB key rotates to the next one', () => {
+    const realFetch = globalThis.fetch;
+    const tried = [];
+    globalThis.fetch = function (url, init) {
+      if (url.startsWith('https://api.themoviedb.org/3/movie/27205')) {
+        const key = (url.match(/api_key=([0-9a-f]+)/) || [])[1];
+        tried.push(key);
+        if (tried.length === 1) {
+          return Promise.resolve({ ok: false, status: 401, url, headers: { get: () => null }, text: () => Promise.resolve('{"status_code":7,"status_message":"Invalid API key"}') });
+        }
+      }
+      return realFetch(url, init);
+    };
+    return getStreams('27205', 'movie')
+      .then((streams) => {
+        assert.ok(tried.length >= 2, 'expected a second key attempt, got ' + tried.length);
+        assert.notStrictEqual(tried[0], tried[1], 'the same key was retried');
+        assert.ok(streams.length > 0, 'expected streams after rotating keys');
+      })
+      .finally(() => { globalThis.fetch = realFetch; });
+  });
+
+  await test('a TMDB 404 does not burn the remaining keys', () => {
+    const realFetch = globalThis.fetch;
+    let keyAttempts = 0;
+    globalThis.fetch = function (url, init) {
+      if (url.startsWith('https://api.themoviedb.org/3/movie/999999')) {
+        keyAttempts++;
+        return Promise.resolve({ ok: false, status: 404, url, headers: { get: () => null }, text: () => Promise.resolve('{"status_code":34,"status_message":"The resource you requested could not be found."}') });
+      }
+      return realFetch(url, init);
+    };
+    return getStreams('999999', 'movie')
+      .then((s) => {
+        assert.deepStrictEqual(s, []);
+        assert.strictEqual(keyAttempts, 1, 'a 404 is a real answer; got ' + keyAttempts + ' key attempts');
+      })
       .finally(() => { globalThis.fetch = realFetch; });
   });
 
